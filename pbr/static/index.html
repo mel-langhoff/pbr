@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PBR — Publishing Studio</title>
+<link rel="stylesheet" href="/static/style.css?v=013">
+<script src="/static/app.js?v=013" defer></script>
+</head>
+<body>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<main id="login-screen" class="login-screen" hidden>
+  <section class="login-card">
+    <div class="login-brand"><img src="/static/assets/pbr-logo.webp" alt="PBR Publishing Studio" width="2022" height="778"></div>
+    <p class="eyebrow">Private publishing studio</p>
+    <h1>Prepare your book.</h1>
+    <p class="muted">Sign in to edit, format, and prepare your manuscript for publication.</p>
+    <form id="login-form">
+      <label>Email<input name="email" type="email" autocomplete="username" required></label>
+      <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+      <button type="submit" class="primary wide">Enter your private studio <span aria-hidden="true">→</span></button>
+      <p id="login-error" class="error" role="alert"></p>
+    </form>
+    <p class="fine">Invitation only · Your book is not public.</p>
+  </section>
+</main>
+<div id="studio" class="shell" hidden>
+  <aside class="sidebar">
+    <a href="/" class="brand" id="brand-home"><img class="brand-logo" src="/static/assets/pbr-logo.webp" alt="PBR Publishing Studio" width="2022" height="778"></a>
+    <div class="side-label">YOUR STUDIO</div>
+    <nav aria-label="Studio navigation">
+      <button class="nav active" data-view="vault"><span class="nav-symbol">▣</span><span>My books<small>All your books</small></span></button>
+      <button class="nav" data-view="editor" ><span class="nav-symbol">✎</span><span>Manuscript<small>Edit your text</small></span></button>
+      <button class="nav" data-view="format" ><span class="nav-symbol">▤</span><span>Page layout<small>Margins &amp; page numbers</small></span></button>
+      <button class="nav" data-view="dialogue" ><span class="nav-symbol">❝</span><span>Dialogue &amp; bulk edits<small>Review quotation formatting</small></span></button>
+      <button class="nav" data-view="history" ><span class="nav-symbol">↺</span><span>Draft history<small>Draft backups</small></span></button>
+      <button class="nav" data-view="export" ><span class="nav-symbol">⇩</span><span>Preview &amp; export<small>Download your book</small></span></button>
+    </nav>
+    <div class="side-bottom"><div class="account"><span class="avatar" aria-hidden="true">✦</span><div><strong id="account-email"></strong><small id="account-role"></small></div></div><button id="logout" class="ghost wide">Sign out</button></div>
+  </aside>
+  <div class="workspace">
+    <header class="topbar"><div><p class="eyebrow">The publishing studio</p><span id="breadcrumb">My books</span><span id="active-book" class="active-book" hidden></span></div><div class="top-actions"><button id="norbert-toggle" class="outline" aria-controls="norbert-panel" aria-expanded="false">Norbert</button><span id="save-status" class="save-status" aria-live="polite"></span><button id="save-now" class="primary needs-book" disabled>Save my work</button></div></header>
+    <main class="content">
+      <section id="view-vault" class="view">
+        <div class="hero branded-hero">
+          <img class="hero-banner" src="/static/assets/pbr-banner.webp" alt="" width="2048" height="671">
+          <div class="hero-copy"><p class="eyebrow">YOUR MANUSCRIPTS</p><h1>Finish your book.</h1><p>Upload your completed manuscript. Adjust the layout, review changes, and export a print-ready copy while keeping your original file.</p>
+          <div class="actions"><button id="upload-button" class="primary">Upload manuscript <span>＋</span></button><button id="sample-button" class="outline">Try a practice book</button></div></div>
+        </div>
+        <div id="book-picker-notice" class="book-picker-notice" role="status" hidden><div><strong id="book-picker-heading"></strong><p id="book-picker-message"></p></div><button id="book-picker-cancel" class="outline small">Cancel</button></div>
+        <input id="file-input" type="file" accept=".docx,.pdf,.txt" hidden>
+        <div class="section-head"><div><h2>Your manuscripts</h2><p class="muted">Word, readable PDF or UTF-8 text · Up to 20 MB</p></div><span id="project-count" class="count"></span></div>
+        <div id="projects" class="projects"></div>
+      </section>
+      <section id="view-editor" class="view" hidden>
+        <div class="section-head"><div><p class="eyebrow">Manuscript</p><h1 id="book-heading">Your book</h1><p class="muted">Work on a copy. Your original is never edited.</p></div><button class="outline" id="original-download">Get original file</button></div>
+        <div class="metrics"><span id="words">0 words</span><span id="chapters">0 detected chapters</span><span id="revision-label">Version 1</span></div>
+        <label class="title-input">Book title<input id="book-title" maxlength="200"></label>
+        <div class="paper-tools"><span>MANUSCRIPT TEXT</span><button id="find-open" class="small outline">Find &amp; replace</button></div>
+        <div id="find-bar" class="find-bar" hidden><label>Find<input id="find-text"></label><label>Replace with<input id="replace-text"></label><button id="find-next" class="outline">Find next</button><button id="replace-one" class="outline">Replace next</button><button id="replace-all" class="primary">Replace all</button><button id="find-close" class="ghost">Close</button><span id="find-result"></span></div>
+        <textarea id="manuscript" aria-label="Manuscript text" spellcheck="true"></textarea>
+        <p class="fine">Text editor · Spelling suggestions depend on your browser settings.</p>
+      </section>
+      <section id="view-format" class="view" hidden>
+        <div class="section-head"><div><p class="eyebrow">PAGE LAYOUT</p><h1>Set up your pages.</h1><p class="muted">Choose what your printer or publisher asks for.</p></div></div>
+        <div class="format-grid"><div class="panel"><h2>Book details</h2><label>Author name<input id="author" maxlength="200"></label><div class="form-row"><label>Measurements<select id="units"><option value="in">Inches</option><option value="cm">Centimeters</option></select></label><label>Book size<select id="trim"><option value="custom">Custom</option><option value="6,9">6 × 9 in</option><option value="5,8">5 × 8 in</option><option value="5.5,8.5">5.5 × 8.5 in</option><option value="8.5,11">US Letter</option><option value="9,6">9 × 6 in (landscape)</option></select></label></div>
+        <div class="form-row"><label>Page width<input id="width" type="number" step=".01"></label><label>Page height<input id="height" type="number" step=".01"></label></div><h2>Margins</h2><div class="form-row"><label>Inside / left<input id="inside" type="number" step=".01"></label><label>Outside / right<input id="outside" type="number" step=".01"></label></div><div class="form-row"><label>Top<input id="top" type="number" step=".01"></label><label>Bottom<input id="bottom" type="number" step=".01"></label></div>
+        <div class="form-row"><label>Font size (pt)<input id="font_size" type="number" min="9" max="18" step=".5"></label><label>Line spacing<input id="line_spacing" type="number" min="1" max="2" step=".05"></label></div>
+        <label class="check"><input id="mirror" type="checkbox"> Mirrored margins for a bound book</label><label class="check"><input id="numbers" type="checkbox"> Add page numbers</label><label class="check"><input id="toc" type="checkbox"> Generate a table of contents</label><label class="check"><input id="chapter_break" type="checkbox"> Start each chapter on a new page</label>
+        <button id="apply-format" class="primary wide">Save layout &amp; preview</button></div>
+        <div class="panel layout-panel"><h2>Layout illustration</h2><p class="muted">See your margins. The export preview shows real pagination.</p><div id="layout-spread" class="spread"><div class="mini-page"><div><b>Chapter 1</b><p></p><p></p><p></p><p></p><p></p></div><span>2</span></div><div class="mini-page"><div><b>Chapter 2</b><p></p><p></p><p></p><p></p><p></p></div><span>3</span></div></div><div id="layout-summary" class="fine"></div></div></div>
+      </section>
+      <section id="view-dialogue" class="view" hidden>
+        <p class="eyebrow">DIALOGUE &amp; BULK EDITS</p><h1>Format dialogue.</h1><p class="muted">Put complete quotation pairs on separate lines, then decide whether to keep the changes. Check dialogue tags against the original.</p>
+        <div class="actions"><button id="dialogue-preview" class="primary">Preview separation</button><button id="dialogue-apply" class="outline" disabled>Apply preview</button></div>
+        <div class="compare"><div class="panel"><h2>Before</h2><textarea id="before-dialogue" readonly aria-label="Original dialogue"></textarea></div><div class="panel"><h2>After</h2><textarea id="after-dialogue" readonly aria-label="Proposed dialogue"></textarea></div></div>
+      </section>
+      <section id="view-history" class="view" hidden>
+        <p class="eyebrow">DRAFT HISTORY</p><h1>Previous drafts.</h1><p class="muted">The three most recent previous saves are kept. Restoring a draft creates another version.</p><div id="revisions" class="panel"></div>
+        <div class="panel danger-zone"><h2>Delete book</h2><p class="muted">Removes this project, original upload, and revision history from the local database. Save copies first.</p><button id="delete-book" class="danger">Delete this book</button></div>
+      </section>
+      <section id="view-export" class="view" hidden>
+        <div class="section-head"><div><p class="eyebrow">PREVIEW &amp; EXPORT</p><h1>Preview your book.</h1><p class="muted">Review the generated pages before sharing them.</p></div><button id="refresh-preview" class="outline">Refresh PDF preview</button></div>
+        <div class="export-choices"><button id="download-pdf" class="primary">Download PDF</button><button id="download-docx" class="outline">Download Word</button><button id="download-txt" class="outline">Download text</button></div>
+        <p class="fine">Word may paginate differently. Update its table of contents and page fields before printing.</p>
+        <div id="preview-placeholder" class="panel preview-placeholder"><h2>Preview the real PDF</h2><p class="muted">Choose Refresh PDF preview to generate the formatted book.</p></div><iframe id="pdf-preview" title="Generated PDF book preview" hidden></iframe>
+      </section>
+    </main>
+    <footer>PBR · Publishing Studio <span>Private studio · Local development edition</span></footer>
+  </div>
+  <aside id="norbert-panel" class="norbert-panel" aria-label="Norbert, publishing assistant" hidden>
+    <div class="norbert-header"><div><h2>Norbert</h2><p>Your publishing guide</p></div><button id="norbert-close" class="outline small" aria-label="Hide Norbert">×</button></div>
+    <div class="norbert-portrait"><img id="norbert-image" src="/static/assets/norbert.png" alt="Norbert the scholarly raven, wearing glasses and holding a golden quill and scroll"></div>
+    <div class="norbert-style-row"><label for="norbert-skin">Norbert's outfit</label><select id="norbert-skin"><option value="frat">Fraternity Norbert</option><option value="classic">Classic Norbert</option></select></div>
+    <label class="norbert-motion"><input id="norbert-motion" type="checkbox" checked> Animate Norbert</label>
+    <div id="norbert-chat" class="norbert-chat" role="log" aria-label="Conversation with Norbert" aria-live="polite"></div>
+    <div class="norbert-shortcuts" aria-label="Common questions">
+      <button data-norbert-task="open" class="outline small">Open my book</button>
+      <button data-norbert-task="format" class="outline small">Set page margins</button>
+      <button data-norbert-task="dialogue" class="outline small">Format dialogue</button>
+      <button data-norbert-task="export" class="outline small">Export my book</button>
+    </div>
+    <form id="norbert-form"><label for="norbert-question">Ask Norbert</label><div class="norbert-input"><input id="norbert-question" placeholder="How do I add page numbers?" autocomplete="off" maxlength="500" required><button type="submit" class="primary">Ask</button></div></form>
+    <p class="fine norbert-note">Built-in help · No external AI calls. Norbert never changes your book without your action.</p>
+  </aside>
+</div>
+</body>
+</html>

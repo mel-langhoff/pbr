@@ -1,0 +1,237 @@
+"""PBR local development web API. Do not expose this build publicly."""
+import hmac
+import json
+import os
+import re
+import secrets
+import sqlite3
+from pathlib import Path
+from urllib.parse import quote
+from fastapi import FastAPI, Request, HTTPException, Depends, UploadFile, File
+from fastapi.responses import FileResponse, Response, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from .store import Store, accessible, now, SESSION_TTL
+from .documents import (Layout, MAX_TEXT, MAX_UPLOAD, check_text, import_text,
+                        chapter_titles, separate_dialogue, make_pdf, make_docx)
+
+STATIC=Path(__file__).parent / "static"
+COOKIE="pbr_session"
+SAMPLE="""Chapter 1: The Golden Hour
+
+The library was quiet except for the rain against the windows. “Have you finished your manuscript?” Mina asked. Jules smiled.
+
+“I have. Now comes the hard part.”
+
+Chapter 2: The Finishing Touches
+
+They opened the book and began examining each page. A misplaced comma, a crooked margin, a small detail worth getting right.
+
+“Much better,” said Mina. “Every story deserves a beautiful ending.”
+"""
+
+class Login(BaseModel):
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=256)
+
+class Save(BaseModel):
+    title: str = Field(min_length=1,max_length=200)
+    body: str = Field(min_length=1,max_length=MAX_TEXT)
+    settings: Layout
+    revision: int = Field(ge=1)
+
+class Restore(BaseModel):
+    revision: int = Field(ge=1)
+
+def content_disposition(name, inline=False):
+    name=Path(name.replace("\\","/")).name
+    ascii_name=re.sub(r"[^A-Za-z0-9._ -]","_",name)[:150] or "manuscript"
+    return ("inline" if inline else "attachment") + f'; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(name,safe="")}'
+
+def project_data(row):
+    return {"id":row["id"],"title":row["title"],"body":row["body"],"settings":json.loads(row["settings"]),"revision":row["revision"],"original_name":row["original_name"],"updated":row["updated"]}
+
+def create_app(directory=None):
+    dbstore=Store(directory)
+    secure_cookie=os.getenv("PBR_SECURE_COOKIE","0")=="1"
+    app=FastAPI(title="PBR Studio",docs_url=None,redoc_url=None,openapi_url=None)
+    app.state.store=dbstore
+
+    @app.middleware("http")
+    async def protections(request,call_next):
+        if request.method in {"POST","PUT","PATCH","DELETE"}:
+            length=request.headers.get("content-length")
+            if request.headers.get("transfer-encoding") or (length and (not length.isdigit() or int(length)>MAX_UPLOAD+1024*1024)):
+                return JSONResponse({"detail":"Request exceeds the allowed size."},status_code=413)
+        response=await call_next(request)
+        response.headers["X-Content-Type-Options"]="nosniff"
+        response.headers["Referrer-Policy"]="no-referrer"
+        response.headers["X-Frame-Options"]="SAMEORIGIN"
+        response.headers["Content-Security-Policy"]="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-src 'self' blob:; object-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'"
+        response.headers["Cache-Control"]="no-store"
+        return response
+
+    def user(request:Request):
+        result=dbstore.session(request.cookies.get(COOKIE))
+        if not result:
+            raise HTTPException(401,"Sign in to open your private studio.")
+        return result
+
+    def write_user(request:Request,u=Depends(user)):
+        candidate=request.headers.get("X-CSRF-Token","")
+        if not candidate.isascii() or not hmac.compare_digest(candidate,u["csrf"]):
+            raise HTTPException(403,"Your session token is missing. Reload and try again.")
+        return u
+
+    @app.get("/")
+    def home():
+        return FileResponse(STATIC/"index.html")
+
+    @app.post("/api/login")
+    def login(data:Login,request:Request):
+        if not dbstore.allow_attempt(request.client.host if request.client else "unknown"):
+            raise HTTPException(429,"Too many attempts. Wait five minutes before retrying.")
+        token=dbstore.sign_in(data.email,data.password)
+        if token is None:
+            raise HTTPException(401,"Email or password is incorrect.")
+        result=dbstore.session(token)
+        response=JSONResponse({"email":result["email"],"role":result["role"],"csrf":result["csrf"]})
+        response.set_cookie(COOKIE,token,httponly=True,secure=secure_cookie,samesite="strict",max_age=SESSION_TTL,path="/")
+        return response
+
+    @app.get("/api/session")
+    def session(u=Depends(user)):
+        return {k:u[k] for k in ("email","role","csrf")}
+
+    @app.post("/api/logout")
+    def logout(request:Request,u=Depends(write_user)):
+        dbstore.sign_out(request.cookies.get(COOKIE))
+        response=JSONResponse({"ok":True})
+        response.delete_cookie(COOKIE,path="/",samesite="strict",secure=secure_cookie,httponly=True)
+        return response
+
+    @app.get("/api/projects")
+    def projects(u=Depends(user)):
+        with dbstore.connect() as db:
+            rows=db.execute("""SELECT projects.id,title,original_name,revision,updated,users.email AS owner
+                FROM projects JOIN users ON users.id=projects.owner_id
+                WHERE owner_id=? OR ?='owner' ORDER BY updated DESC""",(u["id"],u["role"])).fetchall()
+        return [dict(row) for row in rows]
+
+    def create_project(u,name,raw,body,mime,warnings):
+        project_id=secrets.token_hex(16)
+        title=Path(name.replace("\\","/")).stem[:200] or "Untitled book"
+        with dbstore.connect() as db:
+            db.execute("INSERT INTO projects VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (project_id,u["id"],title,body,Layout().model_dump_json(),name,mime,raw,1,now(),now()))
+        return {"id":project_id,"warnings":warnings}
+
+    @app.post("/api/projects/upload",status_code=201)
+    def upload(file:UploadFile=File(...),u=Depends(write_user)):
+        name=Path((file.filename or "").replace("\\","/")).name[:240]
+        raw=file.file.read(MAX_UPLOAD+1)
+        try:
+            body,mime,warnings=import_text(name,raw)
+        except Exception:
+            # Keep explicit, safe validation messages below; never disclose server paths.
+            try:
+                if not name.lower().endswith((".docx",".pdf",".txt")):
+                    raise ValueError("Choose a .docx, .pdf or UTF-8 .txt file.")
+                if len(raw)>MAX_UPLOAD: raise ValueError("The file is too large (20 MB maximum).")
+                if not raw: raise ValueError("The file is empty.")
+            except ValueError as exc:
+                raise HTTPException(400,str(exc)) from None
+            raise HTTPException(400,"Could not import readable text from this file. Check its format or try the original Word document.") from None
+        return create_project(u,name,raw,body,mime,warnings)
+
+    @app.post("/api/projects/sample",status_code=201)
+    def sample(u=Depends(write_user)):
+        return create_project(u,"Practice book.txt",SAMPLE.encode(),SAMPLE,"text/plain",[])
+
+    def require_project(db,id,u):
+        row=accessible(db,id,u)
+        if row is None: raise HTTPException(404,"Book not found.")
+        return row
+
+    @app.get("/api/projects/{id}")
+    def get(id:str,u=Depends(user)):
+        with dbstore.connect() as db:
+            return project_data(require_project(db,id,u))
+
+    def backup(db,row):
+        db.execute("INSERT INTO revisions VALUES (?,?,?,?,?,?)",
+            (row["id"],row["revision"],row["title"],row["body"],row["settings"],row["updated"]))
+        db.execute("""DELETE FROM revisions WHERE project_id=? AND revision NOT IN
+            (SELECT revision FROM revisions WHERE project_id=? ORDER BY revision DESC LIMIT 3)""",(row["id"],row["id"]))
+
+    @app.put("/api/projects/{id}")
+    def save(id:str,data:Save,u=Depends(write_user)):
+        try: body=check_text(data.body)
+        except ValueError as exc: raise HTTPException(422,str(exc)) from None
+        title=data.title.strip()
+        if not title: raise HTTPException(422,"Enter a book title.")
+        settings=data.settings.model_dump_json()
+        with dbstore.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row=require_project(db,id,u)
+            if row["revision"]!=data.revision:
+                raise HTTPException(409,"This book was edited elsewhere. Copy your unsaved text before reloading.")
+            if (title,body,settings)!=(row["title"],row["body"],row["settings"]):
+                backup(db,row)
+                db.execute("UPDATE projects SET title=?,body=?,settings=?,revision=revision+1,updated=? WHERE id=?",(title,body,settings,now(),id))
+            return project_data(require_project(db,id,u))
+
+    @app.get("/api/projects/{id}/revisions")
+    def revisions(id:str,u=Depends(user)):
+        with dbstore.connect() as db:
+            require_project(db,id,u)
+            rows=db.execute("SELECT revision,title,saved FROM revisions WHERE project_id=? ORDER BY revision DESC",(id,)).fetchall()
+            return [dict(row) for row in rows]
+
+    @app.post("/api/projects/{id}/restore/{revision}")
+    def restore(id:str,revision:int,data:Restore,u=Depends(write_user)):
+        with dbstore.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row=require_project(db,id,u)
+            if row["revision"]!=data.revision:
+                raise HTTPException(409,"The book changed elsewhere. Reload before restoring.")
+            older=db.execute("SELECT * FROM revisions WHERE project_id=? AND revision=?",(id,revision)).fetchone()
+            if older is None: raise HTTPException(404,"Revision not found.")
+            backup(db,row)
+            db.execute("UPDATE projects SET title=?,body=?,settings=?,revision=revision+1,updated=? WHERE id=?",
+                       (older["title"],older["body"],older["settings"],now(),id))
+            return project_data(require_project(db,id,u))
+
+    @app.get("/api/projects/{id}/original")
+    def original(id:str,u=Depends(user)):
+        with dbstore.connect() as db:
+            row=require_project(db,id,u)
+            return Response(row["original"],media_type=row["original_mime"],
+                headers={"Content-Disposition":content_disposition(row["original_name"])})
+
+    @app.get("/api/projects/{id}/export/{kind}")
+    def export(id:str,kind:str,preview:bool=False,u=Depends(user)):
+        with dbstore.connect() as db:
+            row=require_project(db,id,u)
+            title,body,layout=row["title"],row["body"],Layout.model_validate_json(row["settings"])
+        if kind not in {"pdf","docx","txt"}:
+            raise HTTPException(404,"Unsupported export format.")
+        try:
+            if kind=="pdf": data=make_pdf(title,body,layout); mime="application/pdf"
+            elif kind=="docx": data=make_docx(title,body,layout); mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            else: data=body.encode("utf-8"); mime="text/plain"
+        except Exception:
+            raise HTTPException(422,"Could not generate the export. Check the page layout and manuscript text.") from None
+        return Response(data,media_type=mime,headers={"Content-Disposition":content_disposition(title+" - formatted."+kind,preview and kind=="pdf")})
+
+    @app.delete("/api/projects/{id}")
+    def delete(id:str,u=Depends(write_user)):
+        with dbstore.connect() as db:
+            require_project(db,id,u)
+            db.execute("DELETE FROM projects WHERE id=?",(id,))
+        return {"ok":True}
+
+    app.mount("/static",StaticFiles(directory=STATIC),name="static")
+    return app
+
+app=create_app()
