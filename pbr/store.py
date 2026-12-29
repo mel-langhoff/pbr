@@ -51,6 +51,24 @@ def verify_password(password, encoded):
 def digest_token(token):
     return hashlib.sha256(token.encode("ascii")).hexdigest()
 
+class DatabaseUnavailable(RuntimeError):
+    """Safe database readiness error without secrets or connection details."""
+
+def is_hosted():
+    return os.getenv("VERCEL") == "1" or os.getenv("PBR_HOSTED") == "1"
+
+def make_store(directory=None, *, hosted=None):
+    if directory is not None:
+        return Store(directory)
+    hosted = is_hosted() if hosted is None else hosted
+    url = os.getenv("PBR_DATABASE_URL", "").strip()
+    if url:
+        from .postgres import PostgresStore
+        return PostgresStore(url, hosted=hosted)
+    if hosted:
+        raise DatabaseUnavailable("Persistent cloud storage has not been configured.")
+    return Store()
+
 class Store:
     def __init__(self, directory=None):
         self.directory = Path(directory or os.getenv("PBR_DATA_DIR") or DEFAULT_DATA)
@@ -103,7 +121,7 @@ class Store:
                     return False
                 db.execute("UPDATE attempts SET count=count+1 WHERE ip=?",(ip,))
             else:
-                db.execute("INSERT OR REPLACE INTO attempts VALUES (?,?,?)",(ip,1,t))
+                db.execute("INSERT INTO attempts VALUES (?,?,?) ON CONFLICT(ip) DO UPDATE SET count=excluded.count,window_start=excluded.window_start",(ip,1,t))
             db.execute("DELETE FROM attempts WHERE window_start<?",(t-3600,))
         return True
 

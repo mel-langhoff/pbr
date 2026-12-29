@@ -9,10 +9,10 @@ import sqlite3
 from pathlib import Path
 from urllib.parse import quote
 from fastapi import FastAPI, Request, HTTPException, Depends, UploadFile, File
-from fastapi.responses import FileResponse, Response, JSONResponse
+from fastapi.responses import FileResponse, Response, JSONResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from .store import Store, accessible, now, SESSION_TTL
+from .store import make_store, is_hosted, DatabaseUnavailable, accessible, now, SESSION_TTL
 from .documents import (Layout, MAX_TEXT, MAX_UPLOAD, check_text, import_text,
                         chapter_titles, separate_dialogue, make_pdf, make_docx, working_page_ends)
 
@@ -61,18 +61,70 @@ def content_disposition(name, inline=False):
 def project_data(row):
     return {"id":row["id"],"title":row["title"],"body":row["body"],"settings":json.loads(row["settings"]),"revision":row["revision"],"original_name":row["original_name"],"updated":row["updated"],"marks":json.loads(row["marks"])}
 
-def create_app(directory=None):
-    dbstore=Store(directory)
-    secure_cookie=os.getenv("PBR_SECURE_COOKIE","0")=="1"
+def setup_required():
+    """Deployable, safe setup screen. No fallback to ephemeral cloud storage."""
+    pending = FastAPI(title="PBR setup", docs_url=None, redoc_url=None, openapi_url=None)
+    @pending.get("/", response_class=HTMLResponse)
+    def setup():
+        return HTMLResponse(
+            """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PBR | Server setup</title>
+            <body><main><h1>PBR Publishing Studio</h1><h2>Server connected. Database setup required.</h2>
+            <p>The application is deployed, but private persistent storage is not configured. Editing is disabled to protect your manuscripts.</p>
+            <p>The studio administrator must finish the database configuration before anyone signs in.</p></main></body></html>""",
+            headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'; frame-ancestors 'none'; base-uri 'none'"})
+    @pending.get("/api/health")
+    def health():
+        return JSONResponse({"status":"database_setup_required"},status_code=503,headers={"Cache-Control":"no-store"})
+    @pending.api_route("/api/{path:path}",methods=["GET","POST","PUT","PATCH","DELETE"])
+    def disabled(path:str):
+        return JSONResponse({"detail":"Private database setup is required."},status_code=503,headers={"Cache-Control":"no-store"})
+    return pending
+
+def create_app(directory=None, *, hosted=None):
+    hosted = (is_hosted() if directory is None else False) if hosted is None else hosted
+    try:
+        dbstore=make_store(directory,hosted=hosted)
+    except DatabaseUnavailable:
+        return setup_required()
+    secure_cookie=hosted or os.getenv("PBR_SECURE_COOKIE","0")=="1"
+    upload_max=3*1024*1024 if hosted else MAX_UPLOAD
+    request_max=4_000_000 if hosted else MAX_UPLOAD+1024*1024
     app=FastAPI(title="PBR Studio",docs_url=None,redoc_url=None,openapi_url=None)
     app.state.store=dbstore
     reader_cache=ReaderCache();chat_limit=chat.ChatLimit()
+
+    @app.exception_handler(DatabaseUnavailable)
+    def unavailable(request, exc):
+        return JSONResponse({"detail":"The studio database is unavailable. Please contact the administrator."},status_code=503)
+
+    @app.get("/api/health")
+    def health():
+        with dbstore.connect() as db:
+            db.execute("SELECT 1 FROM users LIMIT 1")
+        return {"status":"ready"}
+
+    @app.get("/api/config")
+    def config():
+        return {"upload_max":upload_max}
+
+    def check_hosted_size(title,body,settings,marks):
+        if hosted and len(json.dumps({"title":title,"body":body,"settings":settings,"marks":marks},
+                                     ensure_ascii=False).encode("utf-8"))>3_800_000:
+            raise HTTPException(413,"This manuscript is too large for the hosted beta. Try a smaller document or the local app.")
+
+    def download_response(data,mime,headers):
+        if hosted and len(data)>2_000_000:
+            def chunks():
+                for offset in range(0,len(data),128*1024):
+                    yield data[offset:offset+128*1024]
+            return StreamingResponse(chunks(),media_type=mime,headers=headers)
+        return Response(data,media_type=mime,headers=headers)
 
     @app.middleware("http")
     async def protections(request,call_next):
         if request.method in {"POST","PUT","PATCH","DELETE"}:
             length=request.headers.get("content-length")
-            if request.headers.get("transfer-encoding") or (length and (not length.isdigit() or int(length)>MAX_UPLOAD+1024*1024)):
+            if request.headers.get("transfer-encoding") or (length and (not length.isdigit() or int(length)>request_max)):
                 return JSONResponse({"detail":"Request exceeds the allowed size."},status_code=413)
         response=await call_next(request)
         response.headers["X-Content-Type-Options"]="nosniff"
@@ -132,6 +184,7 @@ def create_app(directory=None):
     def create_project(u,name,raw,body,mime,warnings,marks=None):
         project_id=secrets.token_hex(16)
         title=Path(name.replace("\\","/")).stem[:200] or "Untitled book"
+        check_hosted_size(title,body,Layout().model_dump(),marks or [])
         with dbstore.connect() as db:
             db.execute("INSERT INTO projects (id,owner_id,title,body,settings,original_name,original_mime,original,revision,created,updated,marks) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (project_id,u["id"],title,body,Layout().model_dump_json(),name,mime,raw,1,now(),now(),json.dumps(marks or [])))
@@ -140,7 +193,9 @@ def create_app(directory=None):
     @app.post("/api/projects/upload",status_code=201)
     def upload(file:UploadFile=File(...),u=Depends(write_user)):
         name=Path((file.filename or "").replace("\\","/")).name[:240]
-        raw=file.file.read(MAX_UPLOAD+1)
+        raw=file.file.read(upload_max+1)
+        if len(raw)>upload_max:
+            raise HTTPException(413,f"Choose a file up to {upload_max//(1024*1024)} MB.")
         try:
             body,mime,warnings=import_text(name,raw)
         except Exception:
@@ -216,6 +271,7 @@ def create_app(directory=None):
                     marks=json.dumps(normalize(body,data.marks))
             except ValueError as exc:
                 raise HTTPException(422,str(exc)) from None
+            check_hosted_size(title,body,json.loads(settings),json.loads(marks))
             if (title,body,settings,marks)!=(row["title"],row["body"],row["settings"],row["marks"]):
                 backup(db,row)
                 db.execute("UPDATE projects SET title=?,body=?,settings=?,marks=?,revision=revision+1,updated=? WHERE id=?",(title,body,settings,marks,now(),id))
@@ -246,7 +302,7 @@ def create_app(directory=None):
     def original(id:str,u=Depends(user)):
         with dbstore.connect() as db:
             row=require_project(db,id,u)
-            return Response(row["original"],media_type=row["original_mime"],
+            return download_response(row["original"],mime=row["original_mime"],
                 headers={"Content-Disposition":content_disposition(row["original_name"])})
 
     @app.get("/api/projects/{id}/export/{kind}")
@@ -262,7 +318,7 @@ def create_app(directory=None):
             else: data=body.encode("utf-8"); mime="text/plain"
         except Exception:
             raise HTTPException(422,"Could not generate the export. Check the page layout and manuscript text.") from None
-        return Response(data,media_type=mime,headers={"Content-Disposition":content_disposition(title+" - formatted."+kind,preview and kind=="pdf")})
+        return download_response(data,mime=mime,headers={"Content-Disposition":content_disposition(title+" - formatted."+kind,preview and kind=="pdf")})
 
     def reading_pdf(id,u,revision=None):
         with dbstore.connect() as db:
@@ -291,12 +347,12 @@ def create_app(directory=None):
 
     @app.get("/api/norbert/status")
     def norbert_status(u=Depends(user)):
-        return {"configured":bool(chat.configured_model())}
+        return {"configured":not hosted and bool(chat.configured_model())}
 
     @app.post("/api/norbert/chat")
     def norbert_chat(data:chat.Question,u=Depends(write_user)):
         model=chat.configured_model()
-        if not model: raise HTTPException(503,"Optional AI chat is not configured on this server.")
+        if hosted or not model: raise HTTPException(503,"Optional AI chat is not configured on this server.")
         if not chat_limit.allow(u["id"]): raise HTTPException(429,"Please wait before asking another AI question.")
         try: return {"answer":chat.ollama_reply(model,data)}
         except Exception: raise HTTPException(503,"Norbert could not reach the configured local model. Built-in tools still work.") from None
@@ -304,6 +360,7 @@ def create_app(directory=None):
     @app.delete("/api/projects/{id}")
     def delete(id:str,u=Depends(write_user)):
         with dbstore.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             require_project(db,id,u)
             db.execute("DELETE FROM projects WHERE id=?",(id,))
         reader_cache.forget(id)

@@ -4,3 +4,9 @@ __pycache__/
 data/
 .env
 .pytest_cache/
+
+.env.*
+.vercel/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm

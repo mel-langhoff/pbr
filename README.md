@@ -1,10 +1,11 @@
 # PBR – Publishing Studio
 > Prepare your completed manuscript for publication.
 
-**0.2.0: private, local development release** of the new browser-based
-publishing workshop inspired by Author Alchemy. PBR is not yet a hosted or
-production-hardened service. Do not expose this development server on the
-internet or upload a confidential real manuscript to a public test deployment.
+**0.2.1: local development and hosted-beta setup release** of the new browser-based
+publishing workshop inspired by Author Alchemy. PBR can now be configured for an invite-only hosted beta. It is not deployed
+or production-hardened by this package. See [VERCEL-SETUP.md](VERCEL-SETUP.md)
+for persistence, account provisioning and deployment instructions. Do not upload
+confidential manuscripts until your hosted deployment is secured and validated.
 
 ## What's new in Proofreading Studio (0.2.0)
 
@@ -148,9 +149,11 @@ draft history; it is not a forensic secure erasure of WAL, old backups or disk.
 
 ## Before public/private internet deployment
 
-This build is intentionally NOT wired to Vercel/Supabase. SQLite on a
-serverless ephemeral filesystem is not durable production storage.
-The next milestone is production architecture:
+0.2.1 includes an explicit Vercel entrypoint and optional persistent PostgreSQL
+(Supabase transaction pooler) with private server-side originals, sessions and
+drafts. It will show a setup-required screen on Vercel until configured.
+See VERCEL-SETUP.md. SQLite remains local-only. Further production hardening
+and larger-scale architecture may include:
 
 1. Supabase Auth with invite-only accounts, password recovery, and tested
    server-side identity/authorization (or an equivalent managed identity service).

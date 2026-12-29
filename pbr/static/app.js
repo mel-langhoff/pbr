@@ -2,6 +2,7 @@
 const $ = id => document.getElementById(id);
 let session=null, book=null, view="vault", dirty=false, saving=false, autosaveTimer=null, toastTimer=null, changeCounter=0, conflict=false, units="in", comparison=null, previewUrl=null;
 let editorMode="page", pageEnds=[], pageIndex=0, pageMappedBody=null, pageMappedLayout=null, pageStale=false, pageRequest=0, pageLoading=false;
+let uploadMax=20*1024*1024;
 let pendingView=null, pendingFind=false, navEpoch=0, openingBook=false;
 const fields=["width","height","inside","outside","top","bottom"];
 const checks=["mirror","numbers","toc","chapter_break"];
@@ -223,7 +224,7 @@ $("book-picker-cancel").onclick=clearPendingView;
 document.querySelectorAll(".nav").forEach(b=>b.onclick=()=>requestView(b.dataset.view));
 $("save-now").onclick=()=>saveBook();
 $("upload-button").onclick=()=>$("file-input").click();
-$("file-input").onchange=()=>{const file=$("file-input").files[0];if(file){if(file.size>20*1024*1024){toast("Choose a file up to 20 MB.",true);}else{const form=new FormData();form.append("file",file);createBook("/api/projects/upload",{method:"POST",body:form});}}$("file-input").value="";};
+$("file-input").onchange=()=>{const file=$("file-input").files[0];if(file){if(file.size>uploadMax){toast("Choose a file up to "+Math.floor(uploadMax/(1024*1024))+" MB.",true);}else{const form=new FormData();form.append("file",file);createBook("/api/projects/upload",{method:"POST",body:form});}}$("file-input").value="";};
 $("sample-button").onclick=()=>createBook("/api/projects/sample",{method:"POST"});
 ["book-title","manuscript","author","font_size","line_spacing",...fields,...checks,...runningFields].forEach(k=>$(k).addEventListener("input",()=>{markDirty();if(view==="format")drawLayout();}));
 $("units").onchange=()=>{let s=readLayout();units=$("units").value;setLayoutFields(s);drawLayout();};
@@ -381,4 +382,4 @@ $("norbert-form").onsubmit=e=>{e.preventDefault();const q=$("norbert-question").
 document.querySelectorAll("[data-norbert-task]").forEach(button=>button.onclick=()=>{norbertMessage(button.textContent,"You");answerNorbert(button.textContent);});
 
 initFeatures();
-(async()=>{try{session=await json("/api/session");showStudio();}catch{showLogin();}})();
+(async()=>{try{const settings=await json("/api/config");uploadMax=settings.upload_max;$("upload-max-mb").textContent=String(Math.floor(uploadMax/(1024*1024)));}catch{}try{session=await json("/api/session");showStudio();}catch(err){showLogin();if(err.status===503)$("login-error").textContent=err.message;}})();
