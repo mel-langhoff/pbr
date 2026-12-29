@@ -1,5 +1,6 @@
 """PBR local development web API. Do not expose this build publicly."""
 import hmac
+import io
 import json
 import os
 import re
@@ -13,7 +14,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from .store import Store, accessible, now, SESSION_TTL
 from .documents import (Layout, MAX_TEXT, MAX_UPLOAD, check_text, import_text,
-                        chapter_titles, separate_dialogue, make_pdf, make_docx)
+                        chapter_titles, separate_dialogue, make_pdf, make_docx, working_page_ends)
+
+from .richtext import Mark, normalize, import_docx_marks, MAX_MARKS
+from .reading import ReaderCache, details, page_png
+from . import chat
 
 STATIC=Path(__file__).parent / "static"
 COOKIE="pbr_session"
@@ -39,6 +44,11 @@ class Save(BaseModel):
     body: str = Field(min_length=1,max_length=MAX_TEXT)
     settings: Layout
     revision: int = Field(ge=1)
+    marks: list[Mark] | None = Field(default=None,max_length=MAX_MARKS)
+
+class WorkingPages(BaseModel):
+    body: str = Field(max_length=MAX_TEXT)
+    settings: Layout
 
 class Restore(BaseModel):
     revision: int = Field(ge=1)
@@ -49,13 +59,14 @@ def content_disposition(name, inline=False):
     return ("inline" if inline else "attachment") + f'; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(name,safe="")}'
 
 def project_data(row):
-    return {"id":row["id"],"title":row["title"],"body":row["body"],"settings":json.loads(row["settings"]),"revision":row["revision"],"original_name":row["original_name"],"updated":row["updated"]}
+    return {"id":row["id"],"title":row["title"],"body":row["body"],"settings":json.loads(row["settings"]),"revision":row["revision"],"original_name":row["original_name"],"updated":row["updated"],"marks":json.loads(row["marks"])}
 
 def create_app(directory=None):
     dbstore=Store(directory)
     secure_cookie=os.getenv("PBR_SECURE_COOKIE","0")=="1"
     app=FastAPI(title="PBR Studio",docs_url=None,redoc_url=None,openapi_url=None)
     app.state.store=dbstore
+    reader_cache=ReaderCache();chat_limit=chat.ChatLimit()
 
     @app.middleware("http")
     async def protections(request,call_next):
@@ -118,12 +129,12 @@ def create_app(directory=None):
                 WHERE owner_id=? OR ?='owner' ORDER BY updated DESC""",(u["id"],u["role"])).fetchall()
         return [dict(row) for row in rows]
 
-    def create_project(u,name,raw,body,mime,warnings):
+    def create_project(u,name,raw,body,mime,warnings,marks=None):
         project_id=secrets.token_hex(16)
         title=Path(name.replace("\\","/")).stem[:200] or "Untitled book"
         with dbstore.connect() as db:
-            db.execute("INSERT INTO projects VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                (project_id,u["id"],title,body,Layout().model_dump_json(),name,mime,raw,1,now(),now()))
+            db.execute("INSERT INTO projects (id,owner_id,title,body,settings,original_name,original_mime,original,revision,created,updated,marks) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (project_id,u["id"],title,body,Layout().model_dump_json(),name,mime,raw,1,now(),now(),json.dumps(marks or [])))
         return {"id":project_id,"warnings":warnings}
 
     @app.post("/api/projects/upload",status_code=201)
@@ -142,7 +153,15 @@ def create_app(directory=None):
             except ValueError as exc:
                 raise HTTPException(400,str(exc)) from None
             raise HTTPException(400,"Could not import readable text from this file. Check its format or try the original Word document.") from None
-        return create_project(u,name,raw,body,mime,warnings)
+        marks=[]
+        if name.lower().endswith(".docx"):
+            try:
+                from docx import Document
+                marks=import_docx_marks(Document(io.BytesIO(raw)),body)
+                warnings.append("Basic direct bold, italic and underline are preserved where run text matches. Check complex styling against the original.")
+            except Exception:
+                warnings.append("Could not preserve all inline styles; the original file remains available.")
+        return create_project(u,name,raw,body,mime,warnings,marks)
 
     @app.post("/api/projects/sample",status_code=201)
     def sample(u=Depends(write_user)):
@@ -158,9 +177,20 @@ def create_app(directory=None):
         with dbstore.connect() as db:
             return project_data(require_project(db,id,u))
 
+    @app.post("/api/projects/{id}/working-pages")
+    def working_pages(id:str,data:WorkingPages,u=Depends(write_user)):
+        with dbstore.connect() as db:
+            require_project(db,id,u)
+        try:
+            if data.body and data.body.strip(): check_text(data.body)
+            if "\r" in data.body: raise ValueError("Use standard line breaks.")
+            return {"ends":working_page_ends(data.body,data.settings)}
+        except (ValueError,UnicodeError) as exc:
+            raise HTTPException(422,"Could not calculate working pages. Check the manuscript and page layout, or use Full manuscript.") from None
+
     def backup(db,row):
-        db.execute("INSERT INTO revisions VALUES (?,?,?,?,?,?)",
-            (row["id"],row["revision"],row["title"],row["body"],row["settings"],row["updated"]))
+        db.execute("INSERT INTO revisions (project_id,revision,title,body,settings,saved,marks) VALUES (?,?,?,?,?,?,?)",
+            (row["id"],row["revision"],row["title"],row["body"],row["settings"],row["updated"],row["marks"]))
         db.execute("""DELETE FROM revisions WHERE project_id=? AND revision NOT IN
             (SELECT revision FROM revisions WHERE project_id=? ORDER BY revision DESC LIMIT 3)""",(row["id"],row["id"]))
 
@@ -176,9 +206,19 @@ def create_app(directory=None):
             row=require_project(db,id,u)
             if row["revision"]!=data.revision:
                 raise HTTPException(409,"This book was edited elsewhere. Copy your unsaved text before reloading.")
-            if (title,body,settings)!=(row["title"],row["body"],row["settings"]):
+            try:
+                if data.marks is None:
+                    if body!=row["body"] and json.loads(row["marks"]):
+                        raise ValueError("Older editor cannot safely edit a formatted book. Reload the updated app.")
+                    marks=row["marks"]
+                else:
+                    if body!=data.body: raise ValueError("Use standard LF line breaks with inline formatting.")
+                    marks=json.dumps(normalize(body,data.marks))
+            except ValueError as exc:
+                raise HTTPException(422,str(exc)) from None
+            if (title,body,settings,marks)!=(row["title"],row["body"],row["settings"],row["marks"]):
                 backup(db,row)
-                db.execute("UPDATE projects SET title=?,body=?,settings=?,revision=revision+1,updated=? WHERE id=?",(title,body,settings,now(),id))
+                db.execute("UPDATE projects SET title=?,body=?,settings=?,marks=?,revision=revision+1,updated=? WHERE id=?",(title,body,settings,marks,now(),id))
             return project_data(require_project(db,id,u))
 
     @app.get("/api/projects/{id}/revisions")
@@ -198,8 +238,8 @@ def create_app(directory=None):
             older=db.execute("SELECT * FROM revisions WHERE project_id=? AND revision=?",(id,revision)).fetchone()
             if older is None: raise HTTPException(404,"Revision not found.")
             backup(db,row)
-            db.execute("UPDATE projects SET title=?,body=?,settings=?,revision=revision+1,updated=? WHERE id=?",
-                       (older["title"],older["body"],older["settings"],now(),id))
+            db.execute("UPDATE projects SET title=?,body=?,settings=?,marks=?,revision=revision+1,updated=? WHERE id=?",
+                       (older["title"],older["body"],older["settings"],older["marks"],now(),id))
             return project_data(require_project(db,id,u))
 
     @app.get("/api/projects/{id}/original")
@@ -213,22 +253,60 @@ def create_app(directory=None):
     def export(id:str,kind:str,preview:bool=False,u=Depends(user)):
         with dbstore.connect() as db:
             row=require_project(db,id,u)
-            title,body,layout=row["title"],row["body"],Layout.model_validate_json(row["settings"])
+            title,body,layout,marks=row["title"],row["body"],Layout.model_validate_json(row["settings"]),json.loads(row["marks"])
         if kind not in {"pdf","docx","txt"}:
             raise HTTPException(404,"Unsupported export format.")
         try:
-            if kind=="pdf": data=make_pdf(title,body,layout); mime="application/pdf"
-            elif kind=="docx": data=make_docx(title,body,layout); mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            if kind=="pdf": data=make_pdf(title,body,layout,marks); mime="application/pdf"
+            elif kind=="docx": data=make_docx(title,body,layout,marks); mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             else: data=body.encode("utf-8"); mime="text/plain"
         except Exception:
             raise HTTPException(422,"Could not generate the export. Check the page layout and manuscript text.") from None
         return Response(data,media_type=mime,headers={"Content-Disposition":content_disposition(title+" - formatted."+kind,preview and kind=="pdf")})
+
+    def reading_pdf(id,u,revision=None):
+        with dbstore.connect() as db:
+            row=require_project(db,id,u)
+            rev=row["revision"]
+            if revision is not None and rev!=revision:
+                raise HTTPException(409,"This book changed. Refresh the reading view.")
+            args=(id,rev,row["title"],row["body"],Layout.model_validate_json(row["settings"]),json.loads(row["marks"]))
+        try:
+            return reader_cache.get(*args),rev
+        except Exception:
+            raise HTTPException(422,"Could not generate the reading proof. Check layout and text.") from None
+
+    @app.get("/api/projects/{id}/reading")
+    def reading(id:str,u=Depends(user)):
+        data,rev=reading_pdf(id,u)
+        return {**details(data),"revision":rev}
+
+    @app.get("/api/projects/{id}/reading/page/{page}")
+    def read_page(id:str,page:int,revision:int,u=Depends(user)):
+        if not 1<=page<=10000:raise HTTPException(404,"Page not found.")
+        data,_=reading_pdf(id,u,revision)
+        try: return Response(page_png(data,page),media_type="image/png")
+        except IndexError: raise HTTPException(404,"Page not found.") from None
+        except Exception: raise HTTPException(422,"Could not render the proof page.") from None
+
+    @app.get("/api/norbert/status")
+    def norbert_status(u=Depends(user)):
+        return {"configured":bool(chat.configured_model())}
+
+    @app.post("/api/norbert/chat")
+    def norbert_chat(data:chat.Question,u=Depends(write_user)):
+        model=chat.configured_model()
+        if not model: raise HTTPException(503,"Optional AI chat is not configured on this server.")
+        if not chat_limit.allow(u["id"]): raise HTTPException(429,"Please wait before asking another AI question.")
+        try: return {"answer":chat.ollama_reply(model,data)}
+        except Exception: raise HTTPException(503,"Norbert could not reach the configured local model. Built-in tools still work.") from None
 
     @app.delete("/api/projects/{id}")
     def delete(id:str,u=Depends(write_user)):
         with dbstore.connect() as db:
             require_project(db,id,u)
             db.execute("DELETE FROM projects WHERE id=?",(id,))
+        reader_cache.forget(id)
         return {"ok":True}
 
     app.mount("/static",StaticFiles(directory=STATIC),name="static")

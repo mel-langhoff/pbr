@@ -1,12 +1,63 @@
 # PBR – Publishing Studio
 > Prepare your completed manuscript for publication.
 
-**0.1.3: private, local development release** of the new browser-based
+**0.2.0: private, local development release** of the new browser-based
 publishing workshop inspired by Author Alchemy. PBR is not yet a hosted or
 production-hardened service. Do not expose this development server on the
 internet or upload a confidential real manuscript to a public test deployment.
 
-## What's new in the Publishing Banner edition
+## What's new in Proofreading Studio (0.2.0)
+
+- Three manuscript editing modes: working pages, full manuscript, and rich
+  text with bold, italic, underline, clear formatting and native undo/redo.
+  Select text to format it; formatting is saved in draft history and exported
+  to PDF and Word. Basic inline emphasis is also read from DOCX.
+- Jump to a detected chapter from the manuscript toolbar.
+- A dedicated grammar review finds selected common English mistakes.
+  Check individual suggestions, edit the replacement, and apply only approved
+  changes. Use current page, current chapter or whole manuscript scope.
+- The same review desk supports dialogue, chapter spacing, excess spaces,
+  trailing spaces, extra blank lines and exact find/replace matches.
+  Ctrl+H still opens the familiar find and replace panel.
+- Reading view shows the actual generated PDF in single-page or facing-page
+  spreads with page navigation and zoom. Its page numbers are the PDF's
+  physical page positions, not necessarily printed page labels.
+- Read with Norbert: local browser voice, rate, play, pause/resume and stop.
+  Read the book, a working page, a chapter, or the last selected text.
+  Voice availability depends on the browser and device; remote voices are
+  excluded. Test the voice before relying on this feature.
+- Norbert knows more book-editing commands and can prepare reviewable edits,
+  without applying them on his own. Optional local-server Ollama chat answers
+  open-ended questions without automatically sending manuscript text. See
+  [NORBERT-CHAT.md](NORBERT-CHAT.md).
+- Adds a backward-compatible database migration for inline formatting.
+  Stop the server, back up the data folder, then extract the update directly
+  over the existing pbr-studio source. It contains no user data.
+
+## Previous: Page-by-Page edition (0.1.4)
+
+- Manuscript opens in Page by page mode, with previous/next and a page-number
+  jump. Full manuscript switches back to the original editor. A layout-aware
+  working-page map preserves every source character; changes to a page update
+  the single canonical manuscript and autosave normally. Working page breaks
+  remain stable while editing; Refresh page breaks recalculates them.
+  These are estimated manuscript working pages, starting with the first
+  manuscript page. PDF/Word page numbers may differ, especially with generated
+  contents pages and Word reflow.
+- Ctrl+F and Ctrl+H open Find & replace; the current editing mode determines
+  whether matches affect the current page or the whole manuscript.
+  Ctrl+S saves. The main Save my work button and save status are in the sidebar.
+- Optional running text at the top and bottom of PDF and Word pages, with left,
+  center, and right alignment. Page numbering remains independent; keep text
+  short for a readable result.
+- Norbert can prepare one blank line after each chapter heading, dialogue
+  separation, or exact quoted replacements such as replace "old" with "new".
+  Bulk changes require review and explicit confirmation. These are supported
+  rules/commands, not a general-purpose AI editor.
+- Removed the large sidebar logo; kept the banner, login logo, and both Norbert
+  outfits. No database migration required.
+
+## What's new in the Publishing Banner edition (0.1.3)
 
 - Uses the supplied PBR book logo in the sidebar and sign-in screen.
 - Uses the supplied manuscript-editing banner on the books dashboard,
@@ -30,8 +81,8 @@ internet or upload a confidential real manuscript to a public test deployment.
 - Original navy, cream and red styling, with professional, plain-language labels.
 - Norbert, the original Author Alchemy raven, is an optional built-in publishing
   guide. His sidebar provides conversational help and links to real tools.
-  He checks current word/chapter counts locally, but is not a general-purpose
-  chatbot or grammar-checking AI. Nothing in his chat is sent to a server.
+  He checks current word/chapter counts locally. This earlier version did not
+  support optional server chat; 0.2.0 adds it as described above.
   Toggle the panel using the Norbert button; animation can be disabled.
 - Existing users, books, original uploads and history are unchanged. Stop the
   server and extract the update over the existing source folder. Keep a backup
@@ -61,7 +112,7 @@ only listens on your computer. To stop the server, use Ctrl+C.
 - My books: private dashboard, login and logout, practice manuscript, TXT,
   DOCX, and selectable-text PDF import (20 MB file cap).
 - Original upload is retained as a separate immutable application record.
-- Plain-text manuscript editor, word and chapter counts, find and replace
+- Manuscript editor with working pages and inline rich-text mode, word and chapter counts, find and replace
   one occurrence or all exact matches; browser-native spelling suggestions.
 - Page layout: independent margins, inches/cm, trim sizes, type size,
   line spacing, mirrored margins, chapter starts, page numbers and TOC.
@@ -118,8 +169,9 @@ The next milestone is production architecture:
 
 ## Known limitations
 
-- Imports use document text, not complete original layout. Tables, inline
-  styles, images, footnotes, page breaks, and scanned PDF OCR are not supported.
+- Imports use document text, not complete original layout. Basic DOCX inline
+  emphasis is preserved, but tables, arbitrary styles, images, footnotes,
+  manual page breaks and scanned PDF OCR are not supported.
   The original is downloadable. Always compare import and exports to it.
 - PDF exports use bundled DejaVu Serif, primarily for Latin-script books.
   Complex scripts, unusual glyphs and emoji may not render; proof before print.
@@ -128,18 +180,27 @@ The next milestone is production architecture:
 - Autosave retains only three previous saved drafts. The practice book is
   fictional, not the user's friend's manuscript. Concurrent edits are detected
   rather than merged; if a conflict occurs copy your changes before reload.
-- No real-time collaborative cursors, full rich-text editing, Norbert/local
-  models, advanced grammar check, EPUB or cover builder yet.
-- PBR does not send manuscripts to external AI services or analytics.
+- Rich mode supports only bold, italic and underline, not a full Word layout
+  editor. Plain editing and bulk replacements inherit the format at the start
+  of the edited text; review emphasis after replacement. Very large books may
+  be easier to edit page by page.
+- Grammar checking is a small rule-based English checker, not a comprehensive
+  grammar engine. Browser spell checking depends on device language settings.
+- No real-time collaboration, EPUB, or cover builder yet.
+- The optional Ollama chatbot receives only explicitly typed chat messages
+  and short chat history; it cannot run editing tools. PBR does not automatically
+  send manuscripts to any AI service or analytics. Chat is not persisted by PBR.
 - DejaVu font license is included in `pbr/fonts/LICENSE.txt`.
 
 ## Validation
 
-The local backend suite passed six tests on Linux. A separate Chromium smoke
-test exercised sign-in, practice book, editing, layout, PDF generation request,
-Word download, dialogue review, version history and mobile-width navigation.
-The native PDF viewer and your friend’s actual Windows/browser combination
-were not tested. To run the optional browser smoke test from the project root:
+The local backend suite covers imports, revisions, authentication, actual PDF
+pages, inline formatting and the optional chat API. The Chromium browser smoke
+test exercises sign-in, rich mode, chapter navigation, individual grammar and
+bulk approvals, export, PDF facing pages, simulated local voice controls,
+revisions and mobile-width navigation. The physical audio output and live
+Ollama inference are not tested; the chat endpoint is tested with a mock.
+The friend's actual browser/device is not tested. To run the optional browser smoke test from the project root:
 
     python -m pip install playwright
     python -m playwright install chromium
@@ -150,11 +211,13 @@ were not tested. To run the optional browser smoke test from the project root:
 - `pbr/app.py` — HTTP endpoints, authorizations, imports and exports.
 - `pbr/store.py` — database schema, accounts and sessions.
 - `pbr/documents.py` — book layout, document import/export.
-- `pbr/static/` — browser UI.
+- `pbr/richtext.py` — validated inline format ranges.
+- `pbr/reading.py` — private on-demand print-proof page images.
+- `pbr/chat.py` — optional Ollama advisory chat.
+- `pbr/static/` — browser UI; features.js provides the expanded editing tools.
 - `pbr/fonts/` — PDF font files and license.
 - `tests/test_pbr.py` — runtime, privacy, formatting and revision tests.
 
 ## Development roadmap
-0.2: deployed invite-only private beta; cloud data persistence; storage security.
-0.3: enhanced editorial tools, proofreading and rich manuscript import.
-0.4: cover, ebook and print review; Norbert only as an opt-in companion.
+0.3: hosted invite-only private beta; durable storage; production security.
+0.4: deeper proofreading and manuscript import, cover and ebook tools.

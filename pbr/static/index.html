@@ -4,8 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>PBR — Publishing Studio</title>
-<link rel="stylesheet" href="/static/style.css?v=013">
-<script src="/static/app.js?v=013" defer></script>
+<link rel="stylesheet" href="/static/style.css?v=020">
+<script src="/static/features.js?v=020" defer></script>
+<script src="/static/app.js?v=020" defer></script>
 </head>
 <body>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
@@ -26,20 +27,21 @@
 </main>
 <div id="studio" class="shell" hidden>
   <aside class="sidebar">
-    <a href="/" class="brand" id="brand-home"><img class="brand-logo" src="/static/assets/pbr-logo.webp" alt="PBR Publishing Studio" width="2022" height="778"></a>
     <div class="side-label">YOUR STUDIO</div>
     <nav aria-label="Studio navigation">
       <button class="nav active" data-view="vault"><span class="nav-symbol">▣</span><span>My books<small>All your books</small></span></button>
       <button class="nav" data-view="editor" ><span class="nav-symbol">✎</span><span>Manuscript<small>Edit your text</small></span></button>
       <button class="nav" data-view="format" ><span class="nav-symbol">▤</span><span>Page layout<small>Margins &amp; page numbers</small></span></button>
       <button class="nav" data-view="dialogue" ><span class="nav-symbol">❝</span><span>Dialogue &amp; bulk edits<small>Review quotation formatting</small></span></button>
+      <button class="nav" data-view="reader"><span class="nav-symbol">▥</span><span>Reading view<small>Read and listen</small></span></button>
       <button class="nav" data-view="history" ><span class="nav-symbol">↺</span><span>Draft history<small>Draft backups</small></span></button>
       <button class="nav" data-view="export" ><span class="nav-symbol">⇩</span><span>Preview &amp; export<small>Download your book</small></span></button>
     </nav>
+    <div class="sidebar-save"><button id="save-now" class="primary wide needs-book" disabled>Save my work</button><span id="save-status" class="save-status" aria-live="polite"></span></div>
     <div class="side-bottom"><div class="account"><span class="avatar" aria-hidden="true">✦</span><div><strong id="account-email"></strong><small id="account-role"></small></div></div><button id="logout" class="ghost wide">Sign out</button></div>
   </aside>
   <div class="workspace">
-    <header class="topbar"><div><p class="eyebrow">The publishing studio</p><span id="breadcrumb">My books</span><span id="active-book" class="active-book" hidden></span></div><div class="top-actions"><button id="norbert-toggle" class="outline" aria-controls="norbert-panel" aria-expanded="false">Norbert</button><span id="save-status" class="save-status" aria-live="polite"></span><button id="save-now" class="primary needs-book" disabled>Save my work</button></div></header>
+    <header class="topbar"><div><span id="breadcrumb">My books</span><span id="active-book" class="active-book" hidden></span></div><div class="top-actions"><button id="norbert-toggle" class="outline" aria-controls="norbert-panel" aria-expanded="false">Norbert</button></div></header>
     <main class="content">
       <section id="view-vault" class="view">
         <div class="hero branded-hero">
@@ -56,9 +58,33 @@
         <div class="section-head"><div><p class="eyebrow">Manuscript</p><h1 id="book-heading">Your book</h1><p class="muted">Work on a copy. Your original is never edited.</p></div><button class="outline" id="original-download">Get original file</button></div>
         <div class="metrics"><span id="words">0 words</span><span id="chapters">0 detected chapters</span><span id="revision-label">Version 1</span></div>
         <label class="title-input">Book title<input id="book-title" maxlength="200"></label>
-        <div class="paper-tools"><span>MANUSCRIPT TEXT</span><button id="find-open" class="small outline">Find &amp; replace</button></div>
-        <div id="find-bar" class="find-bar" hidden><label>Find<input id="find-text"></label><label>Replace with<input id="replace-text"></label><button id="find-next" class="outline">Find next</button><button id="replace-one" class="outline">Replace next</button><button id="replace-all" class="primary">Replace all</button><button id="find-close" class="ghost">Close</button><span id="find-result"></span></div>
-        <textarea id="manuscript" aria-label="Manuscript text" spellcheck="true"></textarea>
+        <div class="editor-mode-bar"><div class="editor-modes" role="group" aria-label="Manuscript editing mode"><button id="mode-pages" class="outline" aria-pressed="true">Page by page</button><button id="mode-full" class="outline" aria-pressed="false">Full manuscript</button><button id="mode-rich" class="outline" aria-pressed="false">Rich text</button></div><button id="find-open" class="outline small">Find &amp; replace <kbd>Ctrl+H</kbd></button></div>
+        <div class="chapter-toolbar"><label for="chapter-jump">Go to chapter<select id="chapter-jump"><option value="">Choose a chapter</option></select></label><button id="proofread-open" class="outline">Check grammar</button><button id="reader-open" class="outline">Read book</button></div>
+        <div id="page-controls" class="page-controls" aria-label="Working page navigation">
+          <button id="page-prev" class="outline" disabled>← Previous</button>
+          <form id="page-go-form"><label for="page-number">Go to page<input id="page-number" type="number" min="1" value="1" step="1" required></label><span id="page-total">of …</span><button id="page-go" class="primary small" type="submit" disabled>Go</button></form>
+          <button id="page-next" class="outline" disabled>Next →</button>
+          <button id="page-refresh" class="outline small">Refresh page breaks</button>
+        </div>
+        <p id="page-note" class="page-note" role="status" aria-live="polite">Calculating working pages…</p>
+        <div id="find-bar" class="find-bar" hidden><span id="find-scope" class="find-scope">Current page only</span><label>Find<input id="find-text"></label><label>Replace with<input id="replace-text"></label><button id="find-next" class="outline">Find next</button><button id="replace-one" class="outline">Replace next</button><button id="replace-all" class="primary">Replace all</button><button id="find-review" class="outline">Review matches individually</button><button id="find-close" class="ghost">Close</button><span id="find-result"></span></div>
+        <div id="page-paper" class="page-paper">
+          <div class="page-paper-top"><span id="page-paper-label">Working page</span><span id="page-paper-header"></span></div>
+          <textarea id="page-editor" aria-label="Working page text" spellcheck="true" disabled></textarea>
+          <div class="page-paper-bottom"><span id="page-paper-footer"></span><span id="page-paper-number"></span></div>
+        </div>
+        <textarea id="manuscript" aria-label="Full manuscript text" spellcheck="true" hidden></textarea>
+        <div id="rich-panel" class="rich-panel" hidden>
+          <div class="rich-toolbar" role="toolbar" aria-label="Text formatting">
+            <button data-rich-command="bold" class="outline" title="Bold (Ctrl+B)" aria-label="Bold"><b>B</b></button>
+            <button data-rich-command="italic" class="outline" title="Italic (Ctrl+I)" aria-label="Italic"><i>I</i></button>
+            <button data-rich-command="underline" class="outline" title="Underline (Ctrl+U)" aria-label="Underline"><u>U</u></button>
+            <button data-rich-command="removeFormat" class="outline small">Clear formatting</button>
+            <button data-rich-command="undo" class="outline small">Undo</button><button data-rich-command="redo" class="outline small">Redo</button>
+          </div>
+          <div id="rich-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Formatted manuscript" spellcheck="true"></div>
+          <p class="fine">Select words and apply bold, italic or underline. Basic inline styles are included in PDF and Word. Paste is plain text.</p>
+        </div>
         <p class="fine">Text editor · Spelling suggestions depend on your browser settings.</p>
       </section>
       <section id="view-format" class="view" hidden>
@@ -67,13 +93,46 @@
         <div class="form-row"><label>Page width<input id="width" type="number" step=".01"></label><label>Page height<input id="height" type="number" step=".01"></label></div><h2>Margins</h2><div class="form-row"><label>Inside / left<input id="inside" type="number" step=".01"></label><label>Outside / right<input id="outside" type="number" step=".01"></label></div><div class="form-row"><label>Top<input id="top" type="number" step=".01"></label><label>Bottom<input id="bottom" type="number" step=".01"></label></div>
         <div class="form-row"><label>Font size (pt)<input id="font_size" type="number" min="9" max="18" step=".5"></label><label>Line spacing<input id="line_spacing" type="number" min="1" max="2" step=".05"></label></div>
         <label class="check"><input id="mirror" type="checkbox"> Mirrored margins for a bound book</label><label class="check"><input id="numbers" type="checkbox"> Add page numbers</label><label class="check"><input id="toc" type="checkbox"> Generate a table of contents</label><label class="check"><input id="chapter_break" type="checkbox"> Start each chapter on a new page</label>
+        <h2>Running header &amp; footer</h2>
+        <label>Text at top of every page<input id="header_text" maxlength="160" placeholder="Book title, for example"></label>
+        <label>Header alignment<select id="header_align"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></label>
+        <label>Text at bottom of every page<input id="footer_text" maxlength="160" placeholder="Author name, for example"></label>
+        <label>Footer alignment<select id="footer_align"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></label>
+        <p class="fine">Keep headers and footers short. Page numbers are separate; when both are enabled, numbers appear on the free side of the footer.</p>
         <button id="apply-format" class="primary wide">Save layout &amp; preview</button></div>
         <div class="panel layout-panel"><h2>Layout illustration</h2><p class="muted">See your margins. The export preview shows real pagination.</p><div id="layout-spread" class="spread"><div class="mini-page"><div><b>Chapter 1</b><p></p><p></p><p></p><p></p><p></p></div><span>2</span></div><div class="mini-page"><div><b>Chapter 2</b><p></p><p></p><p></p><p></p><p></p></div><span>3</span></div></div><div id="layout-summary" class="fine"></div></div></div>
       </section>
       <section id="view-dialogue" class="view" hidden>
-        <p class="eyebrow">DIALOGUE &amp; BULK EDITS</p><h1>Format dialogue.</h1><p class="muted">Put complete quotation pairs on separate lines, then decide whether to keep the changes. Check dialogue tags against the original.</p>
-        <div class="actions"><button id="dialogue-preview" class="primary">Preview separation</button><button id="dialogue-apply" class="outline" disabled>Apply preview</button></div>
+        <p class="eyebrow">DIALOGUE &amp; BULK EDITS</p><h1>Review mass edits.</h1><p class="muted">Choose an operation, review the proposed changes, and apply only when you are satisfied.</p>
+        <label class="bulk-choice">Bulk operation<select id="bulk-operation"><option value="dialogue">Separate dialogue quotations</option><option value="chapter-space">One blank line after each chapter heading</option>
+        <option value="grammar">Grammar and punctuation check (English)</option><option value="spaces">Remove extra spaces between words</option><option value="trailing">Remove trailing spaces</option><option value="blank-lines">Reduce excessive blank lines</option><option value="exact">Exact find &amp; replace</option></select></label>
+        <div id="bulk-exact" class="form-row" hidden><label>Find exact text<input id="bulk-find"></label><label>Replace with<input id="bulk-replace"></label></div>
+        <label class="bulk-choice">Apply to<select id="bulk-scope"><option value="all">Entire manuscript</option><option value="chapter">Current chapter</option><option value="page">Current working page</option></select></label>
+        <div class="actions"><button id="dialogue-preview" class="primary">Preview changes</button><button id="dialogue-apply" class="primary" disabled>Apply checked changes</button></div>
+        <div id="bulk-review" class="panel" hidden>
+          <div class="section-head"><div><h2>Review suggestions</h2><p id="bulk-count" class="muted" role="status"></p></div><div class="actions bulk-select"><button id="bulk-select-all" class="outline small">Check all</button><button id="bulk-select-none" class="outline small">Uncheck all</button></div></div>
+          <div id="bulk-rows"></div><div class="bulk-pager"><button id="bulk-prev" class="outline small">Previous suggestions</button><span id="bulk-page"></span><button id="bulk-next" class="outline small">Next suggestions</button></div>
+        </div>
         <div class="compare"><div class="panel"><h2>Before</h2><textarea id="before-dialogue" readonly aria-label="Original dialogue"></textarea></div><div class="panel"><h2>After</h2><textarea id="after-dialogue" readonly aria-label="Proposed dialogue"></textarea></div></div>
+      </section>
+      <section id="view-reader" class="view" hidden>
+        <div class="section-head"><div><p class="eyebrow">READING VIEW</p><h1>Read your book.</h1><p class="muted">Review the actual formatted PDF pages, or listen to your manuscript with Norbert.</p></div><div class="actions"><button id="speech-open" class="primary">Read aloud</button><button id="reader-refresh" class="outline">Refresh proof</button></div></div>
+        <div class="reader-toolbar">
+          <button id="reader-prev" class="outline" disabled>← Previous</button>
+          <form id="reader-go-form"><label>Page<input id="reader-page" type="number" min="1" value="1" required></label><span id="reader-total">of …</span><button id="reader-go" type="submit" class="primary small" disabled>Go</button></form>
+          <button id="reader-next" class="outline" disabled>Next →</button>
+          <label class="reader-choose">View<select id="reader-mode"><option value="facing">Two pages</option><option value="single">One page</option></select></label>
+          <label class="reader-choose">Zoom<select id="reader-zoom"><option value="100">Fit width</option><option value="125">125%</option><option value="150">150%</option></select></label>
+        </div>
+        <p id="reader-status" class="muted" aria-live="polite">Open a book to generate a reading proof.</p>
+        <div id="reader-scroll" class="reader-scroll"><div id="reader-pages" class="reader-pages"></div></div>
+        <div id="speech-panel" class="panel speech-panel">
+          <h2>Read aloud with Norbert</h2><p class="muted">Listen to your manuscript using an available on-device browser voice.</p>
+          <div class="form-row"><label>Read<select id="speech-scope"><option value="all">Entire manuscript</option><option value="chapter">Current chapter</option><option value="page">Current working page</option><option value="selection">Last selected text</option></select></label><label>Local voice<select id="speech-voice"></select></label></div>
+          <label>Speaking speed <span id="speech-rate-label">1.0×</span><input id="speech-rate" type="range" min="0.6" max="1.6" step="0.1" value="1"></label>
+          <div class="actions"><button id="speech-test" class="outline">Test voice</button><button id="speech-play" class="primary">▶ Play</button><button id="speech-pause" class="outline" disabled>Pause</button><button id="speech-stop" class="outline" disabled>Stop</button></div>
+          <progress id="speech-progress" max="100" value="0"></progress><p id="speech-status" class="fine" role="status">Checking local voices…</p>
+        </div>
       </section>
       <section id="view-history" class="view" hidden>
         <p class="eyebrow">DRAFT HISTORY</p><h1>Previous drafts.</h1><p class="muted">The three most recent previous saves are kept. Restoring a draft creates another version.</p><div id="revisions" class="panel"></div>
@@ -98,10 +157,11 @@
       <button data-norbert-task="open" class="outline small">Open my book</button>
       <button data-norbert-task="format" class="outline small">Set page margins</button>
       <button data-norbert-task="dialogue" class="outline small">Format dialogue</button>
-      <button data-norbert-task="export" class="outline small">Export my book</button>
+      <button data-norbert-task="export" class="outline small">Export my book</button><button data-norbert-task="bulk" class="outline small">Mass edits</button><button data-norbert-task="read" class="outline small">Read aloud</button><button data-norbert-task="grammar" class="outline small">Check grammar</button>
     </div>
     <form id="norbert-form"><label for="norbert-question">Ask Norbert</label><div class="norbert-input"><input id="norbert-question" placeholder="How do I add page numbers?" autocomplete="off" maxlength="500" required><button type="submit" class="primary">Ask</button></div></form>
-    <p class="fine norbert-note">Built-in help · No external AI calls. Norbert never changes your book without your action.</p>
+    <label id="ai-choice" class="norbert-motion" hidden><input type="checkbox" id="norbert-ai"> Enable optional AI chat</label>
+    <p id="norbert-ai-status" class="fine norbert-note">Built-in help · Your manuscript is never sent automatically.</p>
   </aside>
 </div>
 </body>

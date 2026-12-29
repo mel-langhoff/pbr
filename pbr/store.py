@@ -58,6 +58,12 @@ class Store:
         self.path = self.directory / "pbr.sqlite3"
         with self.connect() as db:
             db.executescript(SCHEMA)
+            # Additive migration preserves all existing manuscripts and history.
+            db.execute("BEGIN IMMEDIATE")
+            for table in ("projects","revisions"):
+                if "marks" not in {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}:
+                    db.execute(f"ALTER TABLE {table} ADD COLUMN marks TEXT NOT NULL DEFAULT '[]'")
+            db.commit()
             db.execute("PRAGMA journal_mode=WAL")
         try:
             self.path.chmod(0o600)
