@@ -84,7 +84,8 @@ def create_app(directory=None, *, hosted=None):
     hosted = (is_hosted() if directory is None else False) if hosted is None else hosted
     try:
         dbstore=make_store(directory,hosted=hosted)
-    except DatabaseUnavailable:
+    except DatabaseUnavailable as exc:
+        print("PBR DATABASE SETUP:", str(exc), flush=True)
         return setup_required()
     secure_cookie=hosted or os.getenv("PBR_SECURE_COOKIE","0")=="1"
     upload_max=3*1024*1024 if hosted else MAX_UPLOAD
