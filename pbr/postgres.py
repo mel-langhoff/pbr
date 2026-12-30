@@ -56,7 +56,10 @@ class PostgresStore(Store):
                 raise ValueError("Use TLS for the hosted database.")
             self.sslmode = mode
             self.url = url
-        except (ValueError, psycopg.Error):
+        except (ValueError, psycopg.Error) as exc:
+            print("PBR VALIDATION ERROR TYPE:", type(exc).__name__, flush=True)
+            print("PBR URL PREFIX VALID:", url.startswith(("postgresql://", "postgres://")), flush=True)
+            print("PBR TLS MODE:", locals().get("mode", "not parsed"), flush=True)
             raise DatabaseUnavailable("PostgreSQL configuration is invalid.") from None
 
     @contextlib.contextmanager
