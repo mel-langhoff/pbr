@@ -61,7 +61,7 @@ def make_store(directory=None, *, hosted=None):
     if directory is not None:
         return Store(directory)
     hosted = is_hosted() if hosted is None else hosted
-    url = os.getenv("PBR_DATABASE_URL", "").strip()
+    url = (os.getenv("POSTGRES_URL") or os.getenv("PBR_DATABASE_URL") or "").strip()
     if url:
         from .postgres import PostgresStore
         return PostgresStore(url, hosted=hosted)
