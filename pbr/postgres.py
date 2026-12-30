@@ -33,6 +33,22 @@ class PostgresStore(Store):
         try:
             if not url.startswith(("postgresql://", "postgres://")):
                 raise ValueError("Use a PostgreSQL connection URL.")
+            from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+
+            parts = urlsplit(url)
+            query = [
+                (key, value)
+                for key, value in parse_qsl(parts.query, keep_blank_values=True)
+                if key.lower() not in (
+                    "pgbouncer",
+                    "connection_limit",
+                    "pool_timeout",
+                    "schema",
+                    "statement_cache_size"
+                )
+            ]
+
+            url = urlunsplit(parts._replace(query=urlencode(query)))
             params = conninfo_to_dict(url)
             mode = params.get("sslmode", "require")
             local = params.get("host") in ("localhost", "127.0.0.1", "::1") or str(params.get("host", "")).startswith("/")
